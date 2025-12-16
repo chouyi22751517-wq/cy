@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="zh-TW" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>數字迷宮</title>
+  <script src="/_sdk/element_sdk.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      box-sizing: border-box;
+    }
+    
+    .cell {
+      transition: all 0.2s ease;
+    }
+    
+    .cell:hover:not(.number-cell):not(.connected) {
+      transform: scale(1.1);
+    }
+    
+    .number-cell {
+      font-weight: bold;
+      cursor: default;
+    }
+    
+    .connected {
+      animation: pulse 0.3s ease;
+    }
+    
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.15); }
+    }
+    
+    .path-line {
+      position: absolute;
+      background: linear-gradient(90deg, rgba(147, 51, 234, 0.6), rgba(168, 85, 247, 0.6));
+      height: 4px;
+      transform-origin: left center;
+      pointer-events: none;
+      z-index: 1;
+      border-radius: 2px;
+    }
+    
+    .win-animation {
+      animation: celebrate 0.6s ease;
+    }
+    
+    @keyframes celebrate {
+      0%, 100% { transform: scale(1) rotate(0deg); }
+      25% { transform: scale(1.1) rotate(-5deg); }
+      75% { transform: scale(1.1) rotate(5deg); }
+    }
+  </style>
+  <style>@view-transition { navigation: auto; }</style>
+  <script src="/_sdk/data_sdk.js" type="text/javascript"></script>
+ </head>
+ <body class="h-full">
+  <div class="w-full h-full flex flex-col" id="app-wrapper">
+   <div class="flex-1 flex flex-col items-center justify-center p-8 overflow-auto">
+    <div class="max-w-2xl w-full">
+     <h1 class="text-5xl font-bold text-center mb-3" id="game-title">數字迷宮</h1>
+     <p class="text-center mb-6 text-lg" id="instructions-text">按順序從 1 連接到最大的數字！只能橫向或縱向移動，路徑不能交叉。</p>
+     <div class="rounded-2xl p-6 mb-6 shadow-2xl" id="game-container">
+      <div class="flex justify-between items-center mb-4">
+       <div class="text-xl font-semibold" id="level-display">
+        關卡 1
+       </div>
+       <div class="text-xl font-semibold" id="moves-display">
+        移動: 0
+       </div>
+      </div>
+      <div id="grid-container" class="relative mb-4"></div>
+      <div class="flex gap-3"><button id="new-game-btn" class="flex-1 font-semibold py-3 px-6 rounded-xl transition-all duration-200 shadow-lg"> 新遊戲 </button> <button id="reset-btn" class="flex-1 font-semibold py-3 px-6 rounded-xl transition-all duration-200 shadow-lg"> 重置 </button>
+      </div>
+     </div>
+     <div id="win-message" class="text-center text-2xl font-bold p-4 rounded-xl hidden"></div>
+    </div>
+   </div>
+  </div>
+  <script>
+    const defaultConfig = {
+      game_title: "數字迷宮",
+      instructions_text: "點擊數字 1 開始，然後依序點擊 2、3、4...直到最大的數字。路徑只能橫向或縱向移動（不能斜走），格子之間必須相鄰。",
+      button_text: "新遊戲",
+      background_color: "#1e293b",
+      container_color: "#334155",
+      text_color: "#f1f5f9",
+      primary_button_color: "#8b5cf6",
+      secondary_button_color: "#6366f1",
+      font_family: "sans-serif",
+      font_size: 16
+    };
+
+    let config = {};
+    let gameState = {
+      level: 1,
+      gridSize: 5,
+      maxNumber: 5,
+      numbers: [],
+      path: [],
+      moves: 0,
+      currentNumber: 1,
+      grid: []
+    };
+
+    function generatePuzzle(size, maxNum) {
+      let attempts = 0;
+      const maxAttempts = 100;
+      
+      while (attempts < maxAttempts) {
+        attempts++;
+        const numbers = [];
+        const positions = [];
+        
+        for (let i = 0; i < size * size; i++) {
+          positions.push(i);
+        }
+        
+        for (let i = positions.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [positions[i], positions[j]] = [positions[j], positions[i]];
+        }
+        
+        for (let i = 1; i <= maxNum; i++) {
+          const pos = positions[i - 1];
+          numbers.push({
+            value: i,
+            row: Math.floor(pos / size),
+            col: pos % size
+          });
+        }
+        
+        if (isSolvable(numbers, size)) {
+          return numbers;
+        }
+      }
+      
+      return generateSimplePuzzle(size, maxNum);
+    }
+    
+    function isSolvable(numbers, size) {
+      const grid = Array(size).fill(null).map(() => Array(size).fill(null));
+      
+      numbers.forEach(n => {
+        grid[n.row][n.col] = n.value;
+      });
+      
+      function findPath(currentNum, row, col, visited) {
+        if (currentNum > numbers.length) {
+          return true;
+        }
+        
+        const target = numbers.find(n => n.value === currentNum);
+        if (!target) return false;
+        
+        if (row === target.row && col === target.col) {
+          return findPath(currentNum + 1, row, col, new Set(visited));
+        }
+        
+        const directions = [[0,1], [1,0], [0,-1], [-1,0]];
+        
+        for (const [dr, dc] of directions) {
+          const newRow = row + dr;
+          const newCol = col + dc;
+          const key = `${newRow},${newCol}`;
+          
+          if (newRow >= 0 && newRow < size && 
+              newCol >= 0 && newCol < size && 
+              !visited.has(key)) {
+            
+            const cellValue = grid[newRow][newCol];
+            if (cellValue === null || cellValue === currentNum) {
+              const newVisited = new Set(visited);
+              newVisited.add(key);
+              
+              if (findPath(currentNum, newRow, newCol, newVisited)) {
+                return true;
+              }
+            }
+          }
+        }
+        
+        return false;
+      }
+      
+      const start = numbers.find(n => n.value === 1);
+      if (!start) return false;
+      
+      const visited = new Set([`${start.row},${start.col}`]);
+      return findPath(2, start.row, start.col, visited);
+    }
+    
+    function generateSimplePuzzle(size, maxNum) {
+      const numbers = [];
+      const grid = Array(size).fill(null).map(() => Array(size).fill(null));
+      
+      let row = Math.floor(Math.random() * size);
+      let col = Math.floor(Math.random() * size);
+      
+      for (let i = 1; i <= maxNum; i++) {
+        numbers.push({ value: i, row, col });
+        grid[row][col] = i;
+        
+        if (i < maxNum) {
+          const directions = [[0,1], [1,0], [0,-1], [-1,0]];
+          const validMoves = [];
+          
+          for (const [dr, dc] of directions) {
+            const newRow = row + dr;
+            const newCol = col + dc;
+            if (newRow >= 0 && newRow < size && 
+                newCol >= 0 && newCol < size && 
+                grid[newRow][newCol] === null) {
+              validMoves.push([newRow, newCol]);
+            }
+          }
+          
+          if (validMoves.length > 0) {
+            const [newRow, newCol] = validMoves[Math.floor(Math.random() * validMoves.length)];
+            row = newRow;
+            col = newCol;
+          } else {
+            for (let r = 0; r < size; r++) {
+              for (let c = 0; c < size; c++) {
+                if (grid[r][c] === null) {
+                  row = r;
+                  col = c;
+                  break;
+                }
+              }
+              if (grid[row][col] === null) break;
+            }
+          }
+        }
+      }
+      
+      return numbers;
+    }
+
+    function createGrid() {
+      const gridContainer = document.getElementById('grid-container');
+      gridContainer.innerHTML = '';
+      
+      const cellSize = Math.min(400 / gameState.gridSize, 70);
+      const gridWidth = cellSize * gameState.gridSize;
+      
+      gridContainer.style.width = `${gridWidth}px`;
+      gridContainer.style.height = `${gridWidth}px`;
+      gridContainer.style.display = 'grid';
+      gridContainer.style.gridTemplateColumns = `repeat(${gameState.gridSize}, 1fr)`;
+      gridContainer.style.gap = '4px';
+      gridContainer.style.margin = '0 auto';
+      
+      gameState.grid = [];
+      
+      for (let row = 0; row < gameState.gridSize; row++) {
+        gameState.grid[row] = [];
+        for (let col = 0; col < gameState.gridSize; col++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell rounded-lg flex items-center justify-center text-xl cursor-pointer';
+          cell.dataset.row = row;
+          cell.dataset.col = col;
+          
+          const numberObj = gameState.numbers.find(n => n.row === row && n.col === col);
+          if (numberObj) {
+            cell.textContent = numberObj.value;
+            cell.classList.add('number-cell');
+          }
+          
+          cell.addEventListener('click', () => handleCellClick(row, col));
+          
+          gridContainer.appendChild(cell);
+          gameState.grid[row][col] = cell;
+        }
+      }
+      
+      updateGridColors();
+    }
+
+    function updateGridColors() {
+      const backgroundColor = config.background_color || defaultConfig.background_color;
+      const containerColor = config.container_color || defaultConfig.container_color;
+      const textColor = config.text_color || defaultConfig.text_color;
+      const primaryColor = config.primary_button_color || defaultConfig.primary_button_color;
+      
+      for (let row = 0; row < gameState.gridSize; row++) {
+        for (let col = 0; col < gameState.gridSize; col++) {
+          const cell = gameState.grid[row][col];
+          const isNumber = gameState.numbers.some(n => n.row === row && n.col === col);
+          const isInPath = gameState.path.some(p => p.row === row && p.col === col);
+          
+          if (isNumber) {
+            cell.style.backgroundColor = primaryColor;
+            cell.style.color = textColor;
+          } else if (isInPath) {
+            cell.style.backgroundColor = primaryColor;
+            cell.style.opacity = '0.7';
+          } else {
+            cell.style.backgroundColor = containerColor;
+            cell.style.border = `2px solid ${backgroundColor}`;
+          }
+        }
+      }
+    }
+
+    function handleCellClick(row, col) {
+      const numberObj = gameState.numbers.find(n => n.row === row && n.col === col);
+      
+      if (numberObj && numberObj.value === gameState.currentNumber) {
+        if (gameState.path.length > 0) {
+          const lastPos = gameState.path[gameState.path.length - 1];
+          const distance = Math.abs(row - lastPos.row) + Math.abs(col - lastPos.col);
+          
+          if (distance > 1) {
+            return;
+          }
+        }
+        
+        gameState.path.push({ row, col });
+        gameState.moves++;
+        gameState.currentNumber++;
+        
+        const cell = gameState.grid[row][col];
+        cell.classList.add('connected');
+        setTimeout(() => cell.classList.remove('connected'), 300);
+        
+        updateDisplay();
+        updateGridColors();
+        
+        if (gameState.currentNumber > gameState.maxNumber) {
+          winGame();
+        }
+      } else if (!numberObj) {
+        if (gameState.path.length === 0) return;
+        
+        const lastPos = gameState.path[gameState.path.length - 1];
+        const distance = Math.abs(row - lastPos.row) + Math.abs(col - lastPos.col);
+        
+        if (distance === 1) {
+          const isOccupied = gameState.path.some(p => p.row === row && p.col === col);
+          if (!isOccupied) {
+            gameState.path.push({ row, col });
+            gameState.moves++;
+            updateDisplay();
+            updateGridColors();
+          }
+        }
+      }
+    }
+
+    function updateDisplay() {
+      document.getElementById('level-display').textContent = `關卡 ${gameState.level}`;
+      document.getElementById('moves-display').textContent = `移動: ${gameState.moves}`;
+    }
+
+    function winGame() {
+      const winMessage = document.getElementById('win-message');
+      const winColor = config.primary_button_color || defaultConfig.primary_button_color;
+      winMessage.style.backgroundColor = winColor;
+      winMessage.style.color = config.text_color || defaultConfig.text_color;
+      winMessage.textContent = `🎉 完成！用了 ${gameState.moves} 步！`;
+      winMessage.classList.remove('hidden');
+      winMessage.classList.add('win-animation');
+      
+      setTimeout(() => {
+        winMessage.classList.remove('win-animation');
+      }, 600);
+      
+      setTimeout(() => {
+        nextLevel();
+      }, 2000);
+    }
+
+    function nextLevel() {
+      gameState.level++;
+      gameState.gridSize = Math.min(5 + Math.floor(gameState.level / 3), 8);
+      gameState.maxNumber = Math.min(5 + Math.floor(gameState.level / 2), 15);
+      startNewGame();
+    }
+
+    function startNewGame() {
+      gameState.numbers = generatePuzzle(gameState.gridSize, gameState.maxNumber);
+      gameState.path = [];
+      gameState.moves = 0;
+      gameState.currentNumber = 1;
+      
+      document.getElementById('win-message').classList.add('hidden');
+      
+      createGrid();
+      updateDisplay();
+    }
+
+    function resetGame() {
+      gameState.path = [];
+      gameState.moves = 0;
+      gameState.currentNumber = 1;
+      
+      document.getElementById('win-message').classList.add('hidden');
+      
+      createGrid();
+      updateDisplay();
+    }
+
+    document.getElementById('new-game-btn').addEventListener('click', (e) => {
+      e.preventDefault();
+      gameState.level = 1;
+      gameState.gridSize = 5;
+      gameState.maxNumber = 5;
+      startNewGame();
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', (e) => {
+      e.preventDefault();
+      resetGame();
+    });
+
+    async function onConfigChange(newConfig) {
+      const customFont = newConfig.font_family || defaultConfig.font_family;
+      const baseFontStack = 'system-ui, -apple-system, sans-serif';
+      const fontStack = `${customFont}, ${baseFontStack}`;
+      const baseSize = newConfig.font_size || defaultConfig.font_size;
+      
+      const backgroundColor = newConfig.background_color || defaultConfig.background_color;
+      const containerColor = newConfig.container_color || defaultConfig.container_color;
+      const textColor = newConfig.text_color || defaultConfig.text_color;
+      const primaryColor = newConfig.primary_button_color || defaultConfig.primary_button_color;
+      const secondaryColor = newConfig.secondary_button_color || defaultConfig.secondary_button_color;
+      
+      document.body.style.fontFamily = fontStack;
+      document.getElementById('app-wrapper').style.backgroundColor = backgroundColor;
+      
+      document.getElementById('game-title').textContent = newConfig.game_title || defaultConfig.game_title;
+      document.getElementById('game-title').style.fontSize = `${baseSize * 2}px`;
+      document.getElementById('game-title').style.color = textColor;
+      document.getElementById('game-title').style.fontFamily = fontStack;
+      
+      document.getElementById('instructions-text').textContent = newConfig.instructions_text || defaultConfig.instructions_text;
+      document.getElementById('instructions-text').style.fontSize = `${baseSize * 1.125}px`;
+      document.getElementById('instructions-text').style.color = textColor;
+      document.getElementById('instructions-text').style.fontFamily = fontStack;
+      
+      document.getElementById('game-container').style.backgroundColor = containerColor;
+      
+      const levelDisplay = document.getElementById('level-display');
+      levelDisplay.style.fontSize = `${baseSize * 1.25}px`;
+      levelDisplay.style.color = textColor;
+      levelDisplay.style.fontFamily = fontStack;
+      
+      const movesDisplay = document.getElementById('moves-display');
+      movesDisplay.style.fontSize = `${baseSize * 1.25}px`;
+      movesDisplay.style.color = textColor;
+      movesDisplay.style.fontFamily = fontStack;
+      
+      const newGameBtn = document.getElementById('new-game-btn');
+      newGameBtn.textContent = newConfig.button_text || defaultConfig.button_text;
+      newGameBtn.style.backgroundColor = primaryColor;
+      newGameBtn.style.color = textColor;
+      newGameBtn.style.fontSize = `${baseSize}px`;
+      newGameBtn.style.fontFamily = fontStack;
+      
+      const resetBtn = document.getElementById('reset-btn');
+      resetBtn.style.backgroundColor = secondaryColor;
+      resetBtn.style.color = textColor;
+      resetBtn.style.fontSize = `${baseSize}px`;
+      resetBtn.style.fontFamily = fontStack;
+      
+      if (gameState.grid.length > 0) {
+        updateGridColors();
+      }
+    }
+
+    if (window.elementSdk) {
+      window.elementSdk.init({
+        defaultConfig: defaultConfig,
+        onConfigChange: onConfigChange,
+        mapToCapabilities: (config) => ({
+          recolorables: [
+            {
+              get: () => config.background_color || defaultConfig.background_color,
+              set: (value) => {
+                config.background_color = value;
+                window.elementSdk.setConfig({ background_color: value });
+              }
+            },
+            {
+              get: () => config.container_color || defaultConfig.container_color,
+              set: (value) => {
+                config.container_color = value;
+                window.elementSdk.setConfig({ container_color: value });
+              }
+            },
+            {
+              get: () => config.text_color || defaultConfig.text_color,
+              set: (value) => {
+                config.text_color = value;
+                window.elementSdk.setConfig({ text_color: value });
+              }
+            },
+            {
+              get: () => config.primary_button_color || defaultConfig.primary_button_color,
+              set: (value) => {
+                config.primary_button_color = value;
+                window.elementSdk.setConfig({ primary_button_color: value });
+              }
+            },
+            {
+              get: () => config.secondary_button_color || defaultConfig.secondary_button_color,
+              set: (value) => {
+                config.secondary_button_color = value;
+                window.elementSdk.setConfig({ secondary_button_color: value });
+              }
+            }
+          ],
+          borderables: [],
+          fontEditable: {
+            get: () => config.font_family || defaultConfig.font_family,
+            set: (value) => {
+              config.font_family = value;
+              window.elementSdk.setConfig({ font_family: value });
+            }
+          },
+          fontSizeable: {
+            get: () => config.font_size || defaultConfig.font_size,
+            set: (value) => {
+              config.font_size = value;
+              window.elementSdk.setConfig({ font_size: value });
+            }
+          }
+        }),
+        mapToEditPanelValues: (config) => new Map([
+          ["game_title", config.game_title || defaultConfig.game_title],
+          ["instructions_text", config.instructions_text || defaultConfig.instructions_text],
+          ["button_text", config.button_text || defaultConfig.button_text]
+        ])
+      });
+      
+      config = window.elementSdk.config;
+    } else {
+      config = defaultConfig;
+    }
+
+    startNewGame();
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9aeacb7d355a6b69',t:'MTc2NTg1MjYwNS4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
